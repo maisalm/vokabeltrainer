@@ -440,6 +440,10 @@
     <h1>Was lernst du heute?</h1>
     <p class="leise">Wähle Vokabeln, die neu sind oder zuletzt falsch waren. Dazu kommen Wiederholer aus dem Karteikasten.</p>
     <div class="wahl-leiste">
+      <div class="feld" style="margin-bottom:10px">
+        <span>Unidad / Block</span>
+        <select id="wahl-filter"></select>
+      </div>
       <div class="wahl-zaehler" id="wahl-zaehler"></div>
       <div class="zeile">
         <button class="knopf zweit" id="b-wahl-zufall">Zufällig auffüllen</button>
@@ -970,7 +974,7 @@ function aktualisiereStartInfo() {
     const k = auswahlKandidaten().length;
     $('b-start').textContent = 'Vokabeln auswählen';
     $('start-info').textContent = k
-      ? k + ' neue oder zuletzt falsche Einträge stehen zur Auswahl. Du wählst ' + TA_WAHL + ', dazu kommen ' + TA_WIEDERHOLER + ' Wiederholer.'
+      ? k + ' neue oder zuletzt falsche Einträge aus allen Unidades stehen zur Auswahl. Du wählst ' + TA_WAHL + ', dazu kommen ' + TA_WIEDERHOLER + ' Wiederholer.'
       : 'Hier ist gerade nichts Neues oder Falsches übrig. Wähle oben einen anderen Block oder übe im Karteikasten.';
     $('b-start').disabled = k === 0;
     return;
@@ -995,14 +999,20 @@ function istNeuOderFalsch(v) {
   const e = eintrag(v.id, taRichtung());
   return !e || e.letzte === 'falsch' || (!e.letzte && e.fach <= 1);
 }
-function auswahlKandidaten() { return kandidaten().filter(istNeuOderFalsch); }
+// Zur Auswahl stehen neue oder zuletzt falsche Einträge aus allen Unidades und Blöcken (Wörter/Sätze wie oben gewählt)
+function auswahlKandidaten() {
+  const passt = S.wahl.typ === 'beides' ? () => true : v => v.typ === S.wahl.typ;
+  return S.daten.vokabeln.filter(v => passt(v) && istNeuOderFalsch(v));
+}
 function waehleWiederholer(gewaehlt, anzahl) {
   const r = taRichtung(), t = heute();
   const ausgeschlossen = new Set(gewaehlt);
   const passt = S.wahl.typ === 'beides' ? () => true : v => v.typ === S.wahl.typ;
   const gekonnt = liste => liste.filter(v => !ausgeschlossen.has(v.id) && eintrag(v.id, r) && !istNeuOderFalsch(v))
     .sort((a, b) => String(eintrag(a.id, r).faellig).localeCompare(String(eintrag(b.id, r).faellig)));
-  const imBlock = gekonnt(kandidaten()), ueberall = gekonnt(S.daten.vokabeln.filter(passt));
+  const bloecke = new Set(S.daten.vokabeln.filter(v => gewaehlt.indexOf(v.id) >= 0).map(v => v.lektion + '|' + v.block));
+  const alle = S.daten.vokabeln.filter(passt);
+  const imBlock = gekonnt(alle.filter(v => bloecke.has(v.lektion + '|' + v.block))), ueberall = gekonnt(alle);
   const faellig = v => (eintrag(v.id, r).faellig || '') <= t;
   const stufen = [imBlock.filter(faellig), ueberall.filter(faellig), imBlock, ueberall,
     mischen(auswahlKandidaten().filter(v => !ausgeschlossen.has(v.id)))];
@@ -1015,9 +1025,27 @@ function waehleWiederholer(gewaehlt, anzahl) {
 }
 function zeigeAuswahl() {
   S.auswahlIds = S.auswahlIds || new Set();
-  const liste = auswahlKandidaten();
-  const ids = new Set(liste.map(v => v.id));
+  S.auswahlFilter = S.wahl.auswahl;
+  const ids = new Set(auswahlKandidaten().map(v => v.id));
   [...S.auswahlIds].forEach(id => { if (!ids.has(id)) S.auswahlIds.delete(id); });
+  baueAuswahlListe();
+  zeige('s-auswahl');
+}
+function baueAuswahlFilter() {
+  const alle = auswahlKandidaten();
+  const opt = (wert, name, liste) => {
+    const gew = liste.filter(v => S.auswahlIds.has(v.id)).length;
+    return '<option value="' + esc(wert) + '">' + esc(name) + ' (' + liste.length + ' zur Auswahl' + (gew ? ', ' + gew + ' gewählt' : '') + ')</option>';
+  };
+  const sel = $('wahl-filter');
+  sel.innerHTML = opt('alle', 'Alle Unidades', alle) + gruppen().map(g =>
+    opt(g.key, gruppenName(g), alle.filter(v => v.lektion + '|' + v.block === g.key))).join('');
+  if (![...sel.options].some(o => o.value === S.auswahlFilter)) S.auswahlFilter = 'alle';
+  sel.value = S.auswahlFilter;
+}
+function baueAuswahlListe() {
+  baueAuswahlFilter();
+  const liste = auswahlKandidaten().filter(v => S.auswahlFilter === 'alle' || v.lektion + '|' + v.block === S.auswahlFilter);
   const r = taRichtung();
   const gruppenMap = new Map();
   liste.forEach(v => {
@@ -1033,10 +1061,11 @@ function zeigeAuswahl() {
       return '<button class="wahl-zeile" data-id="' + esc(v.id) + '" aria-pressed="' + S.auswahlIds.has(v.id) + '">' +
         '<span class="haken">✓</span><span class="texte"><b>' + esc(frage) + '</b><br><small>' + esc(antwort) + '</small></span>' +
         (e ? '<span class="marke">zuletzt falsch</span>' : '') + '</button>';
-    }).join('') + '</div>').join('');
+    }).join('') + '</div>').join('') ||
+    '<div class="meldung leise">In diesem Block ist nichts Neues oder Falsches übrig.</div>';
   aktualisiereAuswahl();
-  zeige('s-auswahl');
 }
+$('wahl-filter').onchange = e => { S.auswahlFilter = e.target.value; baueAuswahlListe(); };
 function auswahlZiel() { return Math.min(TA_WAHL, auswahlKandidaten().length); }
 function aktualisiereAuswahl() {
   const ziel = auswahlZiel(), n = S.auswahlIds.size;
@@ -1053,12 +1082,15 @@ $('wahl-liste').addEventListener('click', e => {
   const b = e.target.closest('.wahl-zeile'); if (!b || b.disabled) return;
   const id = b.dataset.id;
   if (S.auswahlIds.has(id)) S.auswahlIds.delete(id); else if (S.auswahlIds.size < auswahlZiel()) S.auswahlIds.add(id);
-  aktualisiereAuswahl();
+  aktualisiereAuswahl(); baueAuswahlFilter();
 });
 $('b-wahl-zufall').onclick = () => {
-  const frei = mischen(auswahlKandidaten().filter(v => !S.auswahlIds.has(v.id)));
-  while (S.auswahlIds.size < auswahlZiel() && frei.length) S.auswahlIds.add(frei.pop().id);
-  aktualisiereAuswahl();
+  const frei = auswahlKandidaten().filter(v => !S.auswahlIds.has(v.id));
+  const hier = mischen(frei.filter(v => S.auswahlFilter === 'alle' || v.lektion + '|' + v.block === S.auswahlFilter));
+  const rest = mischen(frei.filter(v => hier.indexOf(v) < 0));
+  const topf = rest.concat(hier);   // pop() nimmt zuerst aus dem angezeigten Block
+  while (S.auswahlIds.size < auswahlZiel() && topf.length) S.auswahlIds.add(topf.pop().id);
+  baueAuswahlListe();
 };
 $('b-auswahl-zurueck').onclick = () => { baueStart(); zeige('s-start'); };
 $('b-wahl-start').onclick = () => {
