@@ -132,6 +132,22 @@
   #h-antwort.verdeckt { opacity: 0; }
   .denkbalken { height: 6px; border-radius: 3px; background: var(--tinte-hell); margin: 4px 0 0; overflow: hidden; }
   .denkbalken > div { height: 100%; width: 0; background: var(--tinte); }
+  .tg-karte {
+    background: var(--papier); border-radius: 18px; padding: 18px; box-shadow: var(--schatten);
+    margin: 0 0 20px; border: 2px solid var(--tinte-hell);
+  }
+  .tg-kopf { font-weight: 700; font-size: 1.15rem; margin-bottom: 6px; }
+  .tg-karte .knopf { margin-top: 12px; }
+  .tg-regel { font-size: .9rem; color: var(--leise); margin-top: 8px; }
+  .tg-ergebnis { font-size: 1.25rem; font-weight: 700; }
+  .plus { color: var(--gruen); }
+  .minus { color: var(--rot); }
+  .betrag-gross {
+    text-align: center; background: var(--papier); border-radius: 18px; padding: 22px 16px;
+    box-shadow: var(--schatten); margin: 16px 0;
+  }
+  .betrag-gross b { display: block; font-size: 2.6rem; line-height: 1.1; }
+  .betrag-gross span { color: var(--leise); }
   .tagesziel {
     background: var(--papier); border-radius: 18px; padding: 18px; box-shadow: var(--schatten);
     margin: 16px 0 20px;
@@ -281,6 +297,13 @@
       <div class="balken" id="ziel-balken"><div style="width:0"></div></div>
     </div>
 
+    <div class="tg-karte versteckt" id="tg-karte">
+      <div class="tg-kopf">💶 Taschengeld-Runde</div>
+      <div id="tg-text"></div>
+      <button class="knopf breit" id="b-tg"></button>
+      <div class="tg-regel" id="tg-regel"></div>
+    </div>
+
     <div class="feld">
       <span>Was möchtest du üben?</span>
       <select id="w-auswahl"></select>
@@ -412,6 +435,7 @@
   <section id="s-ende" class="versteckt">
     <h1 id="ende-titel"></h1>
     <p class="leise" id="ende-text"></p>
+    <div class="betrag-gross versteckt" id="ende-betrag"></div>
     <div class="zahlen" id="ende-zahlen"></div>
     <div class="zeile">
       <button class="knopf" id="b-nochmal">Noch eine Runde</button>
@@ -641,6 +665,13 @@ async function sendeAnsSkript(aktion, daten) {
   });
   const d = await r.json();
   if (!d.ok) throw new Error(d.fehler || 'Speichern fehlgeschlagen');
+  return d;
+}
+async function sendeMitWiederholung(aktion, daten) {
+  for (let versuch = 1; ; versuch++) {
+    try { return await sendeAnsSkript(aktion, daten); }
+    catch (e) { if (versuch >= 3) throw e; await new Promise(r => setTimeout(r, 1500 * versuch)); }
+  }
 }
 function speichereImHintergrund(aktion, daten, meldung) {
   sendeAnsSkript(aktion, daten).catch(() => toast(meldung));
@@ -719,7 +750,151 @@ function baueStart() {
       '<div class="leise" style="font-size:.85rem;margin-top:6px">' + sicher + ' von ' + g.items.length + ' sicher</div></div>';
   }).join('');
 
+  baueTaschengeldKarte();
   aktualisiereStartInfo();
+}
+
+/* ================= Taschengeld ================= */
+function euro(b) {
+  return (b > 0 ? '+' : b < 0 ? '−' : '') + Math.abs(b).toFixed(2).replace('.', ',') + ' €';
+}
+// Wie viele Vokabeln heute schon geübt wurden, ohne die Taschengeld-Runde selbst
+function heuteGeuebtOhneTg() {
+  const t = heute();
+  return S.daten.verlauf.filter(r => r.datum === t && String(r.typ).indexOf('Taschengeld') !== 0)
+    .reduce((s, r) => s + r.abgefragt, 0);
+}
+function baueTaschengeldKarte() {
+  const tg = S.daten.taschengeld;
+  const karte = $('tg-karte'), knopf = $('b-tg');
+  if (!tg || !tg.aktiv) { karte.classList.add('versteckt'); return; }
+  karte.classList.remove('versteckt');
+  const R = tg.regel;
+  const schwelle = S.daten.einstellungen.tagesziel;
+  $('tg-regel').textContent = 'Nach ' + schwelle + ' geübten Vokabeln: ' + R.anzahl + ' Wörter Deutsch → Spanisch, ' + R.ausHeute + ' aus den heute geübten und ' + (R.anzahl - R.ausHeute) + ' von früheren Tagen, jede nur einmal und ohne „Trotzdem gelten lassen“. ' +
+    'Bei ' + R.neutral + ' richtigen passiert nichts, jede weitere bringt ' + euro(R.schritt).slice(1) +
+    ', jede fehlende kostet so viel. Wer bis 23 Uhr nicht fertig ist, für den zählen die fehlenden als falsch.';
+  knopf.classList.remove('versteckt'); knopf.disabled = false;
+  if (tg.status === 'gebucht') {
+    const b = Number(tg.betrag) || 0;
+    $('tg-text').innerHTML = '<div class="tg-ergebnis ' + (b > 0 ? 'plus' : b < 0 ? 'minus' : '') + '">Heute erledigt: ' +
+      tg.richtig + ' von ' + R.anzahl + ' richtig, ' + (b === 0 ? 'ausgeglichen' : euro(b)) + '</div>';
+    knopf.classList.add('versteckt');
+    $('tg-regel').textContent = 'Morgen gibt es die nächste Runde.';
+  } else if (tg.status === 'laeuft') {
+    $('tg-text').textContent = 'Du hast schon angefangen: ' + tg.beantwortet + ' von ' + R.anzahl + ' beantwortet, davon ' + tg.richtig + ' richtig.';
+    knopf.textContent = 'Weitermachen';
+  } else if (heuteGeuebtOhneTg() < schwelle) {
+    const fehlt = schwelle - heuteGeuebtOhneTg();
+    $('tg-text').textContent = 'Noch ' + fehlt + ' Vokabel' + (fehlt === 1 ? '' : 'n') + ' üben, dann kannst du die Taschengeld-Runde starten.';
+    knopf.textContent = 'Erst üben';
+    knopf.disabled = true;
+  } else {
+    $('tg-text').textContent = 'Du hast geübt. Bereit für die Runde des Tages?';
+    knopf.textContent = 'Taschengeld-Runde starten';
+  }
+}
+// 7 Wörter aus den heute geübten, 3 aus früheren Tagen; reicht eine Gruppe nicht, wird aus der anderen aufgefüllt
+function zuletztGeuebt(id) {
+  return ['DE→ES', 'ES→DE'].map(r => (eintrag(id, r) || {}).zuletzt || '').sort().pop();
+}
+function waehleTaschengeldFragen() {
+  const anzahl = S.daten.taschengeld.regel.anzahl;
+  const TG_AUS_HEUTE = S.daten.taschengeld.regel.ausHeute ?? 7;
+  const t = heute();
+  const woerter = S.daten.vokabeln.filter(v => v.typ === 'Wort');
+  const heuteListe = mischen(woerter.filter(v => zuletztGeuebt(v.id) === t));
+  const frueher = mischen(woerter.filter(v => { const z = zuletztGeuebt(v.id); return z && z < t; }));
+  const nieGeuebt = mischen(woerter.filter(v => !zuletztGeuebt(v.id)));
+  const ausFrueher = Math.min(frueher.length, Math.max(anzahl - TG_AUS_HEUTE, anzahl - heuteListe.length));
+  const ausHeute = Math.min(heuteListe.length, anzahl - ausFrueher);
+  const auswahl = heuteListe.slice(0, ausHeute).concat(frueher.slice(0, ausFrueher));
+  const rest = heuteListe.slice(ausHeute).concat(frueher.slice(ausFrueher), nieGeuebt);
+  return mischen(auswahl.concat(rest.slice(0, anzahl - auswahl.length))).map(v => v.id);
+}
+async function starteTaschengeld() {
+  const knopf = $('b-tg');
+  knopf.disabled = true; knopf.textContent = 'Einen Moment …';
+  try {
+    let tg = S.daten.taschengeld;
+    if (tg.status === 'offen') {
+      const d = await sendeMitWiederholung('tgStart', { fragen: waehleTaschengeldFragen() });
+      tg = S.daten.taschengeld = d.taschengeld;
+    }
+    if (tg.status !== 'laeuft') { baueStart(); return; }
+    const offen = tg.fragen.filter(id => !(id in (tg.antworten || {})))
+      .map(id => S.daten.vokabeln.find(v => v.id === id)).filter(Boolean);
+    S.runde = {
+      queue: offen.map(v => ({ v, richtung: 'DE→ES', erst: true })),
+      pos: 0,
+      gesamt: tg.fragen.length,
+      erledigt: tg.beantwortet,
+      zaehler: { abgefragt: 0, richtig: 0, akzent: 0, falsch: 0 },
+      start: Date.now(),
+      geprueft: false,
+      test: false,
+      tg: true,
+      tgKette: Promise.resolve()
+    };
+    if (!offen.length) { beendeTaschengeld(); return; }
+    zeige('s-ueben');
+    zeigeFrage();
+  } catch (e) {
+    toast('Die Taschengeld-Runde konnte nicht gestartet werden. Prüfe die Internetverbindung.');
+    baueStart();
+  }
+}
+function sendeTaschengeldAntwort(id, richtig) {
+  const r = S.runde;
+  r.tgKette = r.tgKette.then(() => sendeMitWiederholung('tgAntwort', { id, richtig }))
+    .then(d => { S.daten.taschengeld = d.taschengeld; })
+    .catch(() => toast('Antwort konnte nicht gespeichert werden. Prüfe die Internetverbindung.'));
+}
+function schreibeVerlauf(r, typ, richtung, auswahl) {
+  const z = r.zaehler;
+  if (!z.abgefragt) return;
+  const jetzt = new Date();
+  const e = {
+    datum: heute(),
+    uhrzeit: String(jetzt.getHours()).padStart(2, '0') + ':' + String(jetzt.getMinutes()).padStart(2, '0'),
+    geraet: GERAET, lektion: auswahl[0], block: auswahl[1], richtung, typ,
+    abgefragt: z.abgefragt, richtig: z.richtig, akzent: z.akzent, falsch: z.falsch,
+    dauer: Math.max(1, Math.round((Date.now() - r.start) / 60000))
+  };
+  S.daten.verlauf.push(e);
+  speichereImHintergrund('runde', e, 'Die Runde konnte nicht im Verlauf gespeichert werden.');
+}
+async function beendeTaschengeld(abgebrochen) {
+  stoppeZuhoeren();
+  const r = S.runde;
+  schreibeVerlauf(r, 'Taschengeld-Runde', 'DE→ES', ['alle', 'alle']);
+  if (abgebrochen) {
+    await r.tgKette;
+    toast('Du kannst heute noch weitermachen. Um 23 Uhr zählen fehlende Vokabeln als falsch.');
+    baueStart(); zeige('s-start'); return;
+  }
+  $('ende-titel').textContent = 'Wird gebucht …';
+  $('ende-text').textContent = '';
+  $('ende-zahlen').innerHTML = '';
+  $('ende-betrag').classList.add('versteckt');
+  zeige('s-ende');
+  await r.tgKette;
+  let tg = S.daten.taschengeld;
+  if (!tg || tg.status !== 'gebucht') {
+    try { const d = await holeVomSkript(); tg = S.daten.taschengeld = d.taschengeld; } catch (e) {}
+  }
+  if (!tg || tg.status !== 'gebucht') {
+    $('ende-titel').textContent = 'Fast geschafft';
+    $('ende-text').textContent = 'Das Ergebnis konnte noch nicht gebucht werden. Öffne die App gleich noch einmal, mit Internetverbindung.';
+    return;
+  }
+  const b = Number(tg.betrag) || 0, R = tg.regel;
+  $('ende-titel').textContent = (b >= 1.5 ? '¡Fantástico, ' : b > 0 ? '¡Muy bien, ' : b === 0 ? '¡Bien hecho, ' : '¡Sigue así, ') + NAME + '!';
+  $('ende-text').textContent = tg.richtig + ' von ' + R.anzahl + ' Vokabeln richtig.';
+  $('ende-betrag').innerHTML = '<b class="' + (b > 0 ? 'plus' : b < 0 ? 'minus' : '') + '">' + (b === 0 ? '0,00 €' : euro(b)) + '</b><span>' +
+    (b > 0 ? 'wurden deinem Taschengeld gutgeschrieben' : b < 0 ? 'wurden vom Taschengeld abgezogen' : 'ausgeglichen, keine Buchung') + '</span>';
+  $('ende-betrag').classList.remove('versteckt');
+  $('ende-zahlen').innerHTML = zahl(tg.richtig, 'richtig') + zahl(R.anzahl - tg.richtig, 'falsch');
 }
 
 function kandidaten() {
@@ -786,7 +961,7 @@ function zeigeFrage() {
   const r = S.runde, x = aktuell();
   r.geprueft = false;
   const deFrage = x.richtung === 'DE→ES';
-  $('k-sprache').textContent = deFrage ? 'Deutsch' : 'Spanisch';
+  $('k-sprache').textContent = (deFrage ? 'Deutsch' : 'Spanisch') + (r.tg ? ' · Taschengeld-Runde' : '');
   $('k-frage').textContent = deFrage ? x.v.de : x.v.es;
   $('k-frage').classList.toggle('satz', x.v.typ === 'Satz');
   $('k-hinweis').textContent = x.v.hinweis ? 'Hinweis: ' + x.v.hinweis : '';
@@ -829,8 +1004,10 @@ function pruefe(weissNicht) {
       S.lernstand[neu.id + '|' + neu.richtung] = neu;
       speichereImHintergrund('lernstand', neu, 'Speichern hat nicht geklappt. Prüfe die Internetverbindung.');
     }
+    if (r.tg) sendeTaschengeldAntwort(x.v.id, korrekt);
   }
-  if (korrekt) r.erledigt++;
+  if (r.tg) r.erledigt++;          // in der Taschengeld-Runde kommt jede Vokabel genau einmal
+  else if (korrekt) r.erledigt++;
   else {
     // falsche Vokabel kommt in dieser Runde nach ein paar anderen noch einmal
     const ziel = Math.min(r.queue.length, r.pos + 4);
@@ -857,7 +1034,7 @@ function zeigeRueckmeldung(erg, eingabe, loesung, x, weissNicht) {
     if (satz) html += '<div class="beispiel"><b>' + esc(satz.es) + '</b> <button class="klein-vorlesen" data-vorlesen="' + esc(satz.es) + '" aria-label="Beispielsatz anhören">🔊</button><br><span class="leise">' + esc(satz.de) + '</span></div>';
   }
   html += '</div><div class="aktionen"><button class="knopf" id="b-weiter">Weiter</button></div>';
-  if (erg.urteil === 'falsch' && !weissNicht) html += '<button class="gelten" id="b-gelten">Trotzdem gelten lassen</button>';
+  if (erg.urteil === 'falsch' && !weissNicht && !S.runde.tg) html += '<button class="gelten" id="b-gelten">Trotzdem gelten lassen</button>';
   $('rueck').innerHTML = html;
   $('rueck').classList.remove('versteckt');
   $('eingabe').classList.add('versteckt');
@@ -892,7 +1069,7 @@ function geltenLassen() {
 function weiter() {
   const r = S.runde;
   r.pos++;
-  if (r.pos >= r.queue.length) return beendeRunde();
+  if (r.pos >= r.queue.length) return r.tg ? beendeTaschengeld() : beendeRunde();
   zeigeFrage();
 }
 
@@ -919,6 +1096,7 @@ function beendeRunde(abgebrochen) {
   if (abgebrochen && z.abgefragt === 0) { baueStart(); zeige('s-start'); return; }
 
   const quote = z.abgefragt ? Math.round(z.richtig / z.abgefragt * 100) : 0;
+  $('ende-betrag').classList.add('versteckt');
   $('ende-titel').textContent = (quote >= 90 ? '¡Fantástico, ' : quote >= 70 ? '¡Muy bien, ' : quote >= 50 ? '¡Bien hecho, ' : '¡Sigue así, ') + NAME + '!';
   const ziel = S.daten.einstellungen.tagesziel, geuebt = heuteGeuebt();
   $('ende-text').textContent = geuebt >= ziel
@@ -1193,7 +1371,8 @@ $('b-verlauf').onclick = zeigeVerlauf;
 $('b-verlauf-zurueck').onclick = () => { baueStart(); zeige('s-start'); };
 $('b-pruefen').onclick = () => pruefe(false);
 $('b-weissnicht').onclick = () => pruefe(true);
-$('b-abbrechen').onclick = () => beendeRunde(true);
+$('b-abbrechen').onclick = () => (S.runde && S.runde.tg) ? beendeTaschengeld(true) : beendeRunde(true);
+$('b-tg').onclick = starteTaschengeld;
 $('b-nochmal').onclick = () => { baueStart(); starteRunde(); };
 $('b-zurueck').onclick = () => { baueStart(); zeige('s-start'); };
 $('b-mikro').onclick = starteZuhoeren;
