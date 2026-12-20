@@ -148,6 +148,29 @@
   }
   .betrag-gross b { display: block; font-size: 2.6rem; line-height: 1.1; }
   .betrag-gross span { color: var(--leise); }
+  .wahl-leiste {
+    position: sticky; top: 0; z-index: 5; background: var(--grund);
+    padding: 10px 0 12px; margin-bottom: 6px; border-bottom: 1px solid var(--linie);
+  }
+  .wahl-leiste .zeile { margin-top: 8px; }
+  .wahl-zaehler { font-weight: 700; font-size: 1.1rem; }
+  .wahl-gruppe { font-size: .95rem; color: var(--leise); margin: 18px 0 8px; font-weight: 700; }
+  .wahl-liste { display: grid; gap: 8px; }
+  .wahl-zeile {
+    display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+    background: var(--papier); border-radius: 12px; padding: 10px 14px; box-shadow: var(--schatten);
+    border: 2px solid transparent;
+  }
+  .wahl-zeile[aria-pressed="true"] { border-color: var(--tinte); background: var(--tinte-hell); }
+  .wahl-zeile .haken {
+    flex: none; width: 26px; height: 26px; border-radius: 7px; border: 2px solid var(--linie);
+    display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--papier);
+  }
+  .wahl-zeile[aria-pressed="true"] .haken { background: var(--tinte); border-color: var(--tinte); }
+  .wahl-zeile .texte { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .wahl-zeile .texte small { color: var(--leise); }
+  .wahl-zeile:disabled { opacity: .45; }
+  .marke { flex: none; font-size: .75rem; font-weight: 700; color: var(--rot); background: var(--rot-hell); padding: 3px 8px; border-radius: 999px; }
   .tagesziel {
     background: var(--papier); border-radius: 18px; padding: 18px; box-shadow: var(--schatten);
     margin: 16px 0 20px;
@@ -327,6 +350,7 @@
     <div class="feld">
       <span>Modus</span>
       <div class="segment" id="w-modus">
+        <button data-wert="tagesauswahl">Tagesauswahl</button>
         <button data-wert="faellig">Karteikasten</button>
         <button data-wert="test">Ganzen Block testen</button>
         <button data-wert="hoeren">Anhören</button>
@@ -408,6 +432,21 @@
     </div>
 
     <div id="rueck" class="versteckt"></div>
+  </section>
+
+  <!-- Tagesauswahl -->
+  <section id="s-auswahl" class="versteckt">
+    <p><button class="textlink" id="b-auswahl-zurueck">Zurück</button></p>
+    <h1>Was lernst du heute?</h1>
+    <p class="leise">Wähle Vokabeln, die neu sind oder zuletzt falsch waren. Dazu kommen Wiederholer aus dem Karteikasten.</p>
+    <div class="wahl-leiste">
+      <div class="wahl-zaehler" id="wahl-zaehler"></div>
+      <div class="zeile">
+        <button class="knopf zweit" id="b-wahl-zufall">Zufällig auffüllen</button>
+        <button class="knopf" id="b-wahl-start">Los geht’s</button>
+      </div>
+    </div>
+    <div id="wahl-liste"></div>
   </section>
 
   <!-- Anhören -->
@@ -500,7 +539,7 @@ function baueFarbwahl() {
 const S = {
   daten: null,
   lernstand: {},          // "ID|Richtung" -> Eintrag
-  wahl: { auswahl: 'alle', typ: 'beides', richtung: 'DE→ES', modus: 'faellig', pause: '2', reihenfolge: 'geordnet', tempo: '1' },
+  wahl: { auswahl: 'alle', typ: 'beides', richtung: 'DE→ES', modus: 'tagesauswahl', pause: '2', reihenfolge: 'geordnet', tempo: '1' },
   hoer: null,
   runde: null,
   modus: 'tastatur',
@@ -522,7 +561,7 @@ function mischen(a) {
   return a;
 }
 function zeige(id) {
-  ['s-laden', 's-fehler', 's-einrichten', 's-start', 's-ueben', 's-hoeren', 's-ende', 's-verlauf'].forEach(s => $(s).classList.toggle('versteckt', s !== id));
+  ['s-laden', 's-fehler', 's-einrichten', 's-start', 's-auswahl', 's-ueben', 's-hoeren', 's-ende', 's-verlauf'].forEach(s => $(s).classList.toggle('versteckt', s !== id));
   window.scrollTo(0, 0);
 }
 let toastTimer;
@@ -621,7 +660,7 @@ function istFaellig(id, richtung) {
 function neuerStand(id, richtung, korrekt, basis) {
   const E = S.daten.einstellungen;
   const alt = (basis !== undefined ? basis : eintrag(id, richtung)) || { id, richtung, fach: 0, richtig: 0, falsch: 0, gemeistert: false };
-  const neu = Object.assign({}, alt, { zuletzt: heute() });
+  const neu = Object.assign({}, alt, { zuletzt: heute(), letzte: korrekt ? 'richtig' : 'falsch' });
   if (korrekt) {
     neu.richtig = alt.richtig + 1;
     if (alt.fach >= 5 || alt.gemeistert) {
@@ -687,6 +726,9 @@ function init() {
       S.daten = d;
       d.lernstand.forEach(e => { S.lernstand[e.id + '|' + e.richtung] = e; });
       S.wahl = Object.assign({}, S.wahl, { richtung: d.einstellungen.standardRichtung }, laden('wahl', {}));
+      if (!laden('tagesauswahl-eingefuehrt', false)) {   // einmalig auf den neuen Standard umstellen
+        S.wahl.modus = 'tagesauswahl'; speichern('wahl', S.wahl); speichern('tagesauswahl-eingefuehrt', true);
+      }
       S.modus = laden('modus', IST_IPAD ? 'stift' : IST_HANDY ? 'sprechen' : 'tastatur');
       S.vorlesenAn = laden('vorlesen', false);
       setzeModus(S.modus);
@@ -924,6 +966,15 @@ function aktualisiereStartInfo() {
     $('b-start').disabled = n === 0;
     return;
   }
+  if (w.modus === 'tagesauswahl') {
+    const k = auswahlKandidaten().length;
+    $('b-start').textContent = 'Vokabeln auswählen';
+    $('start-info').textContent = k
+      ? k + ' neue oder zuletzt falsche Einträge stehen zur Auswahl. Du wählst ' + TA_WAHL + ', dazu kommen ' + TA_WIEDERHOLER + ' Wiederholer.'
+      : 'Hier ist gerade nichts Neues oder Falsches übrig. Wähle oben einen anderen Block oder übe im Karteikasten.';
+    $('b-start').disabled = k === 0;
+    return;
+  }
   if (w.modus === 'test') {
     $('start-info').textContent = n + ' Einträge werden abgefragt. Der Karteikasten bleibt dabei unverändert.';
     $('b-start').disabled = n === 0;
@@ -937,9 +988,92 @@ function aktualisiereStartInfo() {
   $('b-start').disabled = faellig === 0;
 }
 
+/* ================= Tagesauswahl ================= */
+const TA_WAHL = 10, TA_WIEDERHOLER = 5;
+function taRichtung() { return S.wahl.richtung === 'ES→DE' ? 'ES→DE' : 'DE→ES'; }
+function istNeuOderFalsch(v) {
+  const e = eintrag(v.id, taRichtung());
+  return !e || e.letzte === 'falsch' || (!e.letzte && e.fach <= 1);
+}
+function auswahlKandidaten() { return kandidaten().filter(istNeuOderFalsch); }
+function waehleWiederholer(gewaehlt, anzahl) {
+  const r = taRichtung(), t = heute();
+  const ausgeschlossen = new Set(gewaehlt);
+  const passt = S.wahl.typ === 'beides' ? () => true : v => v.typ === S.wahl.typ;
+  const gekonnt = liste => liste.filter(v => !ausgeschlossen.has(v.id) && eintrag(v.id, r) && !istNeuOderFalsch(v))
+    .sort((a, b) => String(eintrag(a.id, r).faellig).localeCompare(String(eintrag(b.id, r).faellig)));
+  const imBlock = gekonnt(kandidaten()), ueberall = gekonnt(S.daten.vokabeln.filter(passt));
+  const faellig = v => (eintrag(v.id, r).faellig || '') <= t;
+  const stufen = [imBlock.filter(faellig), ueberall.filter(faellig), imBlock, ueberall,
+    mischen(auswahlKandidaten().filter(v => !ausgeschlossen.has(v.id)))];
+  const erg = [];
+  for (const stufe of stufen) for (const v of stufe) {
+    if (erg.length >= anzahl) break;
+    if (!ausgeschlossen.has(v.id)) { erg.push(v); ausgeschlossen.add(v.id); }
+  }
+  return erg;
+}
+function zeigeAuswahl() {
+  S.auswahlIds = S.auswahlIds || new Set();
+  const liste = auswahlKandidaten();
+  const ids = new Set(liste.map(v => v.id));
+  [...S.auswahlIds].forEach(id => { if (!ids.has(id)) S.auswahlIds.delete(id); });
+  const r = taRichtung();
+  const gruppenMap = new Map();
+  liste.forEach(v => {
+    const key = v.lektion + '|' + v.block;
+    if (!gruppenMap.has(key)) gruppenMap.set(key, { lektion: v.lektion, block: v.block, items: [] });
+    gruppenMap.get(key).items.push(v);
+  });
+  $('wahl-liste').innerHTML = [...gruppenMap.values()].map(g =>
+    '<div class="wahl-gruppe">' + esc(gruppenName(g)) + '</div><div class="wahl-liste">' +
+    g.items.map(v => {
+      const e = eintrag(v.id, r);
+      const frage = r === 'DE→ES' ? v.de : v.es, antwort = r === 'DE→ES' ? v.es : v.de;
+      return '<button class="wahl-zeile" data-id="' + esc(v.id) + '" aria-pressed="' + S.auswahlIds.has(v.id) + '">' +
+        '<span class="haken">✓</span><span class="texte"><b>' + esc(frage) + '</b><br><small>' + esc(antwort) + '</small></span>' +
+        (e ? '<span class="marke">zuletzt falsch</span>' : '') + '</button>';
+    }).join('') + '</div>').join('');
+  aktualisiereAuswahl();
+  zeige('s-auswahl');
+}
+function auswahlZiel() { return Math.min(TA_WAHL, auswahlKandidaten().length); }
+function aktualisiereAuswahl() {
+  const ziel = auswahlZiel(), n = S.auswahlIds.size;
+  $('wahl-zaehler').textContent = n + ' von ' + ziel + ' gewählt';
+  $('b-wahl-start').disabled = n !== ziel;
+  $('b-wahl-zufall').disabled = n >= ziel;
+  document.querySelectorAll('.wahl-zeile').forEach(b => {
+    const an = S.auswahlIds.has(b.dataset.id);
+    b.setAttribute('aria-pressed', an);
+    b.disabled = !an && n >= ziel;
+  });
+}
+$('wahl-liste').addEventListener('click', e => {
+  const b = e.target.closest('.wahl-zeile'); if (!b || b.disabled) return;
+  const id = b.dataset.id;
+  if (S.auswahlIds.has(id)) S.auswahlIds.delete(id); else if (S.auswahlIds.size < auswahlZiel()) S.auswahlIds.add(id);
+  aktualisiereAuswahl();
+});
+$('b-wahl-zufall').onclick = () => {
+  const frei = mischen(auswahlKandidaten().filter(v => !S.auswahlIds.has(v.id)));
+  while (S.auswahlIds.size < auswahlZiel() && frei.length) S.auswahlIds.add(frei.pop().id);
+  aktualisiereAuswahl();
+};
+$('b-auswahl-zurueck').onclick = () => { baueStart(); zeige('s-start'); };
+$('b-wahl-start').onclick = () => {
+  const gewaehlt = auswahlKandidaten().filter(v => S.auswahlIds.has(v.id));
+  const gesamt = TA_WAHL + TA_WIEDERHOLER;
+  const wdh = waehleWiederholer(gewaehlt.map(v => v.id), gesamt - gewaehlt.length);
+  const richtung = () => S.wahl.richtung === 'MIX' ? (Math.random() < .5 ? 'DE→ES' : 'ES→DE') : S.wahl.richtung;
+  const liste = mischen(gewaehlt.concat(wdh)).map(v => ({ v, richtung: richtung() }));
+  S.auswahlIds = new Set();
+  starteRunde(liste, { tagesauswahl: true });
+};
+
 /* ================= Runde ================= */
-function starteRunde() {
-  const liste = stelleRundeZusammen();
+function starteRunde(vorgabe, extra) {
+  const liste = vorgabe || stelleRundeZusammen();
   if (!liste.length) { aktualisiereStartInfo(); return; }
   S.runde = {
     queue: liste.map(x => Object.assign({ erst: true }, x)),
@@ -949,7 +1083,8 @@ function starteRunde() {
     zaehler: { abgefragt: 0, richtig: 0, akzent: 0, falsch: 0 },
     start: Date.now(),
     geprueft: false,
-    test: S.wahl.modus === 'test'
+    test: !vorgabe && S.wahl.modus === 'test',
+    tagesauswahl: !!(extra && extra.tagesauswahl)
   };
   zeige('s-ueben');
   zeigeFrage();
@@ -1086,7 +1221,7 @@ function beendeRunde(abgebrochen) {
       geraet: GERAET,
       lektion: auswahl[0], block: auswahl[1],
       richtung: S.wahl.richtung === 'MIX' ? 'gemischt' : S.wahl.richtung,
-      typ: (S.wahl.typ === 'beides' ? 'Wörter und Sätze' : S.wahl.typ === 'Wort' ? 'Wörter' : 'Sätze') + (r.test ? ' (Test)' : ''),
+      typ: r.tagesauswahl ? 'Tagesauswahl' : (S.wahl.typ === 'beides' ? 'Wörter und Sätze' : S.wahl.typ === 'Wort' ? 'Wörter' : 'Sätze') + (r.test ? ' (Test)' : ''),
       abgefragt: z.abgefragt, richtig: z.richtig, akzent: z.akzent, falsch: z.falsch,
       dauer: Math.max(1, Math.round((Date.now() - r.start) / 60000))
     };
@@ -1366,14 +1501,15 @@ segment('w-pause', 'pause');
 segment('w-reihenfolge', 'reihenfolge');
 segment('w-tempo', 'tempo');
 $('w-auswahl').onchange = e => { S.wahl.auswahl = e.target.value; speichern('wahl', S.wahl); aktualisiereStartInfo(); };
-$('b-start').onclick = () => S.wahl.modus === 'hoeren' ? starteHoeren() : starteRunde();
+$('b-start').onclick = () => S.wahl.modus === 'hoeren' ? starteHoeren()
+  : S.wahl.modus === 'tagesauswahl' ? zeigeAuswahl() : starteRunde();
 $('b-verlauf').onclick = zeigeVerlauf;
 $('b-verlauf-zurueck').onclick = () => { baueStart(); zeige('s-start'); };
 $('b-pruefen').onclick = () => pruefe(false);
 $('b-weissnicht').onclick = () => pruefe(true);
 $('b-abbrechen').onclick = () => (S.runde && S.runde.tg) ? beendeTaschengeld(true) : beendeRunde(true);
 $('b-tg').onclick = starteTaschengeld;
-$('b-nochmal').onclick = () => { baueStart(); starteRunde(); };
+$('b-nochmal').onclick = () => { baueStart(); S.wahl.modus === 'tagesauswahl' ? zeigeAuswahl() : starteRunde(); };
 $('b-zurueck').onclick = () => { baueStart(); zeige('s-start'); };
 $('b-mikro').onclick = starteZuhoeren;
 $('b-frage-vorlesen').onclick = () => {
